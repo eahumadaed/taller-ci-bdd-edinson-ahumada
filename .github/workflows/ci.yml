@@ -1,0 +1,86 @@
+name: CI Taller Pruebas
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  test:
+    name: Build, unit tests and BDD
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Compile and run tests
+        run: mvn -B clean verify surefire-report:report
+
+      - name: Upload unit test report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit-surefire-report
+          path: |
+            target/surefire-reports/
+            target/site/
+
+      - name: Upload BDD report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cucumber-bdd-report
+          path: |
+            target/cucumber-report.html
+            target/cucumber-report.json
+
+  performance:
+    name: Basic performance smoke
+    runs-on: ubuntu-latest
+    needs: test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Set up k6
+        uses: grafana/setup-k6-action@v1
+
+      - name: Package application
+        run: mvn -B -DskipTests package
+
+      - name: Start login demo server
+        run: |
+          mkdir -p target
+          java -cp target/classes cl.iplacex.LoginDemoServer > target/login-server.log 2>&1 &
+          echo $! > target/login-server.pid
+          sleep 3
+          curl -f http://localhost:8080/health
+
+      - name: Run k6 performance test
+        run: k6 run --summary-export target/k6-summary.json performance/login-smoke.js
+
+      - name: Upload performance report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k6-performance-report
+          path: |
+            target/k6-summary.json
+            target/login-server.log
